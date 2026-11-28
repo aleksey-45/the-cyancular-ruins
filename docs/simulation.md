@@ -12,15 +12,15 @@
 |---|---|
 | `MatchWorld.new(spec)` | 创建并返回对局实例。 |
 | `world.advance(inputs, commands)` | 按固定步长推进一次。`commands` 用于开始倒计时、玩家离场、联机主动倒地和单人重开。时间技能通过 `inputs` 触发。 |
-| `world.sample(only_role)` | 采集当前帧的表现数据。角色 ID 用于筛选玩家及其攻击。传入 0 或省略时，采集整个世界，包含地面武器。 |
+| `world.sample(role)` | 采集整个世界的当前表现数据，按观察席位读取个人怀表。 |
 | `world.capture()` | 生成包含动态状态和地形版本的检查点。 |
 | `world.restore(checkpoint)` | 恢复检查点中的帧末状态、地形版本及待结算爆炸等计时状态。 |
 | `MatchHost.new(spec, local_role)` | 创建权威世界。指定本地席位，其余席位使用网络输入。专用服务器省略本地席位。 |
 | `host.fixed_step(direct)` | 合并本帧直接提交的输入与各远端席位已到期的输入，推进一次权威世界。专用服务器直接调用 `host.fixed_step()`。 |
-| `session.reconcile(ping_ms)` | 采用可用的服务器权威快照，必要时恢复模拟并重放未确认的输入。返回采用的快照，并按需附上位置校正数据。 |
-| `session.predict(input)` | 提交本步新输入，推进预测，返回待发送的输入包及表现所需的前后两帧。 |
+| `session.reconcile(ping_ms)` | 采用可用的服务器权威快照，必要时恢复模拟并重放未确认的输入。完成后发布当前模拟世界。 |
+| `session.predict(input)` | 推进预测，每个新模拟步发布一次样本，返回待发送的输入包。 |
 
-关卡每步采样一次，显示端保留相邻两帧供插值。服务器按发送节奏捕获世界检查点，客户端可据此恢复预测模拟。[世界接口](../core/sim/match_world.gd) · [显示采样](../core/present/match_sampler.gd)
+两个物理步之间，显示端从最新样本向前外推至多一个步长。服务器按发送节奏捕获世界检查点，客户端可据此恢复预测模拟。[世界接口](../core/sim/match_world.gd) · [显示采样](../core/present/match_sampler.gd)
 
 ## 固定步长模拟
 

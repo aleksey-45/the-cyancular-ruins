@@ -15,6 +15,7 @@ var _returned: Dictionary = {}
 var _beacon: LanBeacon
 
 func _ready() -> void:
+	if Engine.max_fps == 0: Engine.max_fps = Engine.physics_ticks_per_second
 	var args := OS.get_cmdline_user_args()
 	var port_arg := args.find("--port")
 	var port := int(args[port_arg + 1]) if port_arg >= 0 else NetBus.DEFAULT_PORT

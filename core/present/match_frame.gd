@@ -5,6 +5,7 @@ const CFG: PlayerConfig = preload("res://core/config/player_config.tres")
 
 
 class Pose:
+	var sampled_at: float
 	var id: int
 	var remote: bool
 	var anchor: Vector2
@@ -30,6 +31,9 @@ class Pose:
 	var team: int
 	var health := -1.0
 
+	func _init(at: float) -> void:
+		sampled_at = at
+
 	func name_color(mode: String) -> Color:
 		if mode == WorldSpec.ROYALE:
 			var base := UiDesign.C_TEAM_A
@@ -46,6 +50,7 @@ class Clock:
 	var rewind: bool
 	var haste: bool
 
+var tick := 0
 var now := 0.0
 var day_minute := Daylight.minute_at(0.0)
 var mode := WorldSpec.SOLO
@@ -56,14 +61,12 @@ var pickups: Array[Array] = []
 var projectiles: Array[Array] = []
 # 每条光束取自对应模拟帧，保存路径和本帧透明度。
 var beams: Array[Array] = []
-var wall_changes: Dictionary = {}
 var aim_guide := PackedVector2Array()
 var health: int
 var max_health: int
 var oxygen: int
 var max_oxygen: int
 var downed: bool
-var hit_ratio := 0.0
 var kills := 0
 # 武器栏使用 WeaponInventory.layout() 的返回值。剩余弹药和弹匣容量另存为字段。
 var inventory := PackedInt32Array()
@@ -73,8 +76,6 @@ var drop_progress: float
 var clock: Clock
 var trajectories: bool
 var radar_players: bool
-var cues: Array[Array] = []
-var round: PvpHud.Round
 
 func begin(at: float, local_at: Vector2) -> void:
 	now = at
@@ -83,9 +84,3 @@ func begin(at: float, local_at: Vector2) -> void:
 	pickups.clear()
 	projectiles.clear()
 	beams.clear()
-	cues.clear()
-
-func sample_beam(beam: Array, tick: float) -> void:
-	var remaining := float(beam[CombatSimulator.Beam.END_TICK]) - tick
-	if remaining > 0.0 and remaining <= CombatSimulator.BEAM_TICKS:
-		beams.append([beam[CombatSimulator.Beam.POINTS], minf(remaining * ActorStep.DT / 0.12, 1.0)])

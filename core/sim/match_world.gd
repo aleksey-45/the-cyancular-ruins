@@ -128,17 +128,17 @@ func _add_player(role: int) -> void:
 func time_account(role: int) -> GrainAccount:
 	return time.account_for(role) if time != null else null
 
-## 采集当前帧的表现数据。only_role 用于筛选玩家及其攻击，传入 0 时采集整个世界。
-func sample(only_role := 0) -> Dictionary:
-	var actors := combat.capture_players() if only_role == 0 else {only_role: players[only_role].capture_state()}
-	var account := time_account(only_role)
-	var view := {"tick": tick, "combat_tick": combat.tick, "players": actors,
-		"pickups": combat.ground.sample() if only_role == 0 else {}, "pickup_tick": combat.ground.tick,
+## 采集整个世界，观察席位只决定读取哪只怀表。
+func sample(role: int) -> Dictionary:
+	var account := time_account(role)
+	var view := {"tick": tick, "combat_tick": combat.tick, "players": combat.capture_players(),
 		"kills": combat.enemy_kills, "enemies": combat.sample_enemies(),
 		"elapsed": world_time.elapsed if world_time != null else combat.tick * ActorStep.DT,
 		"time_mode": world_time.mode if world_time != null else WorldTime.Mode.NONE,
 		"account": account.capture_state() if account != null else []}
-	view.merge(combat.sample_attacks(only_role))
+	view.merge(combat.ground.capture())
+	view.merge(combat.sample_attacks())
+	if rules != null: view.merge(rules.capture())
 	return view
 
 func _restart_level() -> void:

@@ -1,5 +1,5 @@
 class_name MatchCamera
-extends Camera2D
+extends RefCounted
 
 const CFG: PlayerConfig = preload("res://core/config/player_config.tres")
 
@@ -9,6 +9,7 @@ var _shake_amt: float = 0.0
 var _shake_time: float = 0.0
 var _shake_dur: float = 0.0
 var _shake_offset: Vector2 = Vector2.ZERO
+var position := Vector2.ZERO
 var base_position := Vector2.ZERO
 var _bound := false
 var _rng := RandomNumberGenerator.new()
@@ -16,21 +17,6 @@ var _rng := RandomNumberGenerator.new()
 func reset_follow() -> void:
 	_bound = false
 	_shake_time = 0.0
-
-func fire(weapon: int) -> void:
-	var spec := WeaponRegistry.definition(weapon)
-	if spec.has("shake"):
-		shake(spec["shake"], spec.get("shake_time", 0.1))
-
-func blast(distance: float, radius: float) -> void:
-	var reach := maxf(radius * 2.5, 400.0)
-	if distance <= reach:
-		shake(CFG.explosion_cam_shake * (1.0 - distance / reach), CFG.explosion_cam_shake_time)
-
-func hit(ratio: float) -> void:
-	if ratio > 0.0:
-		shake(CFG.hit_cam_shake * (ratio / 0.25) if ratio > 0.25 else 6.0,
-				CFG.hit_cam_shake_time if ratio > 0.25 else 0.15)
 
 ## 新抖动至少与当前衰减后的抖动一样强时，才更新幅度。新抖动与原抖动的剩余时间取较长者。
 func shake(amount: float, duration: float) -> void:
@@ -46,6 +32,9 @@ func shake(amount: float, duration: float) -> void:
 		_shake_dur = duration
 		_shake_time = duration
 
+
+func elapse(delta: float) -> void:
+	_shake_time = maxf(_shake_time - delta, 0.0)
 
 func advance(delta: float, position_to_follow: Vector2, size: Vector2, speed_x: float = 0.0) -> void:
 	var run_fraction := clampf(speed_x / CFG.move_speed, -1.0, 1.0)
@@ -69,7 +58,6 @@ func advance(delta: float, position_to_follow: Vector2, size: Vector2, speed_x: 
 	base_position = base_position.clamp(-margin, size + margin)
 	_shake_offset = Vector2.ZERO
 	if _shake_time > 0.0:
-		_shake_time = maxf(_shake_time - delta, 0.0)
 		var amount := _shake_amt * (_shake_time / maxf(_shake_dur, SHAKE_EPS))
 		_shake_offset = Vector2(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0)) * amount
 	position = (base_position + _shake_offset).clamp(-margin, size + margin)

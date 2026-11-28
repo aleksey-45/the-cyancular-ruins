@@ -303,12 +303,8 @@ func capture_players() -> Dictionary:
 		states[role] = players[role].capture_state()
 	return states
 
-func sample_attacks(owner_role := 0) -> Dictionary:
-	return {
-		"projectiles": capture_projectiles(owner_role),
-		"beams": _owned_attacks(beams, owner_role),
-		"blasts": _owned_attacks(pending_blasts, owner_role),
-	}
+func sample_attacks() -> Dictionary:
+	return {"projectiles": capture_projectiles(), "beams": beams.duplicate(), "blasts": pending_blasts.duplicate()}
 
 func capture_attacks() -> Dictionary:
 	var state := sample_attacks()
@@ -321,15 +317,6 @@ func restore_attacks(state: Dictionary, restore_ids := true) -> void:
 	pending_blasts.assign(state["blasts"])
 	if restore_ids:
 		_next_enemy_projectile = state["enemy_next"]
-
-static func _owned_attacks(records: Dictionary, owner_role: int) -> Dictionary:
-	if owner_role == 0:
-		return records.duplicate()
-	var states := {}
-	for id: int in records:
-		if ShotRules.shooter_role(id) == owner_role:
-			states[id] = records[id]
-	return states
 
 func capture_projectiles(owner_role := 0, motion_only := false) -> Dictionary:
 	var states := {}

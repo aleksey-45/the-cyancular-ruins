@@ -36,7 +36,9 @@ func _fires(actions: Array) -> Array:
 
 class ActorDisplay extends Node:
 	var _frame: MatchFrame
-	var _world := WorldView.new()
+	var _world: WorldView
+	var previous: Array = []
+	var drawing: Dictionary
 	var presenter: MatchPresenter
 
 func _display(parent: TestWorld, actor: Player) -> ActorDisplay:
@@ -44,7 +46,7 @@ func _display(parent: TestWorld, actor: Player) -> ActorDisplay:
 	var spec := WorldSpec.solo(parent.document, Vector2i.ZERO, [WeaponType.RIFLE], 0)
 	display.presenter = MatchPresenter.new(spec, parent.terrain, actor.role, null)
 	display._frame = display.presenter.frame
-	display._world.bind(canvas_for(parent), parent.terrain.map_size)
+	display._world = display.presenter.world
 	return display
 
 func _draw_actor(display: ActorDisplay, actor: Player) -> void:
@@ -52,15 +54,17 @@ func _draw_actor(display: ActorDisplay, actor: Player) -> void:
 	var frame := display._frame
 	frame.begin(frame.now, actor.position)
 	var presenter := display.presenter
-	presenter._player_pose(actor.role, actor.position, actor.velocity, row, row, Vector2.RIGHT, false, false)
-	presenter._player_cues(actor.role, row, row, actor.position, false)
-	presenter._actors = {actor.role: row}
-	presenter._health = row
+	var shown := MatchPresenter.ShownPlayer.new(row)
+	shown.at = frame.now
+	presenter._player_pose(actor.role, shown, false, false)
+	if not display.previous.is_empty(): presenter._player_cues(actor.role, row, display.previous, false)
+	display.previous = row
 	frame.aim_guide = presenter._aim_guide(row, frame.actors[0], false)
-	for cue: Array in frame.cues:
+	for cue: Array in presenter._pending:
 		if cue[0] == "motion":
 			display._world.motion(cue[1], cue[2], frame.now, cue[3])
-	display._world.present(frame)
+	presenter._pending.clear()
+	display.drawing = display._world.build(frame)
 
 func _record_time(sim: CombatSimulator, actor: Player, delta := 1.0 / TCFG.SNAP_HZ) -> void:
 	sim.time_field.history.record(delta, sim.tick, sim.time_field._sample.bind(sim, actor))
