@@ -2,7 +2,6 @@ class_name PvpMatchClient
 extends MatchController
 
 const PhaseRule := MatchRules.Phase
-const Actor := preload("res://core/sim/player_state_schema.gd")
 enum Phase { LOADING, ONLINE, RECONNECTING, OFFLINE }
 var phase := Phase.LOADING
 signal input_sampled(packet: Array)
@@ -33,15 +32,13 @@ func _ready() -> void:
 func _baseline_ready(data: Dictionary) -> void:
 	var names: Dictionary = data.get("names", _presenter.names if _presenter else {})
 	var hues: Dictionary = data.get("hues", _presenter.hues if _presenter else {})
-	_start_presentation(session.current)
-	_confirm_downs(session.current.players)
-	_presenter.grace = session.latest_authority.grace
+	_start_presentation(session.current, session.ruling, session.latest_authority.grace)
 	_presenter.names = names
 	_presenter.hues = hues
 	_view.pvp_hud.show_connected(NetBus.ping_ms)
 	phase = Phase.ONLINE
 	_refresh_input_lock()
-	NetBus.send_event(NetEvent.Kind.READY, session.latest_authority["checkpoint"]["rules"][MatchRules.State.NUMBER])
+	NetBus.send_event(NetEvent.Kind.READY, session.ruling.facts.round)
 
 func _install_baseline(data: Dictionary) -> void:
 	session.install(data, NetBus.ping_ms)
@@ -64,10 +61,7 @@ func _physics_process(delta: float) -> void:
 			NetSession.MatchMessage.TERRAIN:
 				session.receive_terrain(message[1])
 			NetSession.MatchMessage.STATE:
-				var state: Dictionary = message[1]
-				session.receive_state(state)
-				_confirm_downs(state.checkpoint.players)
-				_presenter.grace = state.grace
+				session.receive_state(message[1])
 	if phase == Phase.ONLINE:
 		var started := PerformanceStats.begin()
 		session.reconcile(NetBus.ping_ms)
@@ -75,19 +69,13 @@ func _physics_process(delta: float) -> void:
 		input_sampled.emit(session.predict(_sample_input(delta)))
 		PerformanceStats.end(PerformanceStats.CLIENT_TICK, started)
 
-func _confirm_downs(players: Dictionary) -> void:
-	for id: int in players:
-		var row: Array = players[id]
-		if row[Actor.DOWNED]:
-			_presenter.confirm_down(id, row[Actor.LIFE])
-
 func _process(delta: float) -> void:
 	var started := PerformanceStats.begin()
 	_present(delta if phase == Phase.ONLINE else 0.0, delta)
 	PerformanceStats.end(PerformanceStats.CLIENT_PRESENT, started)
 
 func _round_phase() -> int:
-	return session.latest_authority["checkpoint"]["rules"][MatchRules.State.PHASE]
+	return session.ruling.facts.phase
 
 func _leave_match() -> void:
 	NetSession.disconnect_client()

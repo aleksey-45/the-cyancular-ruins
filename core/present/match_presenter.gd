@@ -25,13 +25,13 @@ var frame := MatchFrame.new()
 var preview_minute := -1.0
 var names := {}
 var hues := {}
-var grace := {}
 var _spec: WorldSpec
 var _terrain: Terrain
 var _role: int
 var _account: GrainAccount
 var _sample: Dictionary
-var _confirmed_down: Dictionary[int, int] = {}
+var _ruling: MatchRuling
+var _grace: Dictionary
 var _shown_players: Dictionary[int, ShownPlayer] = {}
 var _pending: Array[Array] = []
 var _splash_after := {}
@@ -73,16 +73,15 @@ func _init(spec: WorldSpec, terrain: Terrain, role: int, account: GrainAccount) 
 		watch = WatchHud.State.new()
 		frame.clock = MatchFrame.Clock.new()
 
-func accept(sample: Dictionary) -> void:
+func accept(sample: Dictionary, ruling: MatchRuling = null, grace: Dictionary = {}) -> void:
 	var walls := _terrain.take_wall_changes()
 	for index: int in walls:
 		if not _wall_changes.erase(index): _wall_changes[index] = walls[index]
 	sampler.accept(sample.tick, _motions(sample))
 	_observe(sample)
+	_ruling = ruling
+	_grace = grace
 	_sample = sample
-
-func confirm_down(id: int, life: int) -> void:
-	_confirmed_down[id] = life
 
 func _motions(sample: Dictionary) -> Dictionary:
 	var actors := {}
@@ -133,12 +132,11 @@ func _observe(sample: Dictionary) -> void:
 func _show_player(id: int) -> ShownPlayer:
 	var row: Array = _sample.players[id]
 	var shown := _shown_players[id]
-	var life: int = row[Actor.LIFE]
-	if frame.mode != WorldSpec.SOLO and row[Actor.DOWNED] and _confirmed_down.get(id) != life:
+	if _ruling != null and _ruling.facts.lives[id] != MatchRuling.life_state(row):
 		shown.frozen = true
 		return shown
-	if shown.frozen and life == shown.row[Actor.LIFE]:
-		sampler.rebase("actors", id, shown.position)
+	if shown.frozen:
+		sampler.rebase("actors", id, shown.position, shown.row[Actor.LIFE])
 	if not is_same(row, shown.row):
 		_player_cues(id, row, shown.row, _sample.time_mode == WorldTime.Mode.REWIND or row[Actor.REWIND])
 	shown.row = row
@@ -184,7 +182,7 @@ func advance(world_delta: float, ui_delta: float, ahead: float, drop: float) -> 
 		pitch = clampf(1.0 + TCFG.LOAN_PITCH_RANGE * frame.clock.loan_depth
 				+ (0.12 if frame.clock.haste else -0.15 if frame.clock.rewind else 0.0), 0.7, 1.8)
 	else:
-		panel.score = _score.advance(_sample, names, frame.actors, grace, ui_delta)
+		panel.score = _score.advance(_ruling, names, frame.actors, _grace, ui_delta)
 	if radar:
 		panel.radar = Minimap.project(frame, _terrain.map_size)
 	var screen := post.snapshot(frame)
@@ -333,10 +331,10 @@ func _player_cues(id: int, row: Array, before: Array, rewind: bool) -> void:
 			_pending.append(["motion", id, &"hurt", 0.0])
 			if row[Actor.LAST_ATTACKER] == _role:
 				_pending.append(["hit"])
-	if row[Actor.DOWNED] and not before[Actor.DOWNED] and frame.mode != WorldSpec.SOLO:
+	if _ruling != null and row[Actor.DOWNED] and not before[Actor.DOWNED]:
 		if mine:
 			_pending.append(["streak_reset"])
-		elif frame.mode == WorldSpec.DUEL or row[Actor.LAST_ATTACKER] == _role:
+		elif frame.mode == WorldSpec.DUEL or _ruling.last_attackers[id] == _role:
 			_pending.append(["kill", names.get(id, "玩家%d" % id)])
 	if rewind or before[Actor.REWIND] or row[Actor.DOWNED]:
 		return

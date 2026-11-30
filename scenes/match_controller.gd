@@ -27,21 +27,21 @@ func _mount_session(radar := false) -> void:
 	_view.mount(world.spec.map, world.spec.mode, world.time_account(role) != null, radar)
 	_view.pause.leave_requested.connect(_leave_match)
 
-func _start_presentation(sample: Dictionary) -> void:
+func _start_presentation(sample: Dictionary, ruling: MatchRuling = null, grace: Dictionary = {}) -> void:
 	_presenter = MatchPresenter.new(world.spec, terrain, role, world.time_account(role))
 	_presenter.radar = _radar
 	if _view.watch:
 		_presenter.watch_offset = _view.watch.get_global_rect().get_center() - get_viewport_rect().size * 0.5
 	_view.textures = _presenter.world.textures.items
 	_sample_tick = -1
-	_accept_sample(sample)
+	_accept_sample(sample, ruling, grace)
 	_presenter.camera.advance(0.0, player.position, terrain.map_size)
 
-func _accept_sample(sample: Dictionary) -> void:
+func _accept_sample(sample: Dictionary, ruling: MatchRuling = null, grace: Dictionary = {}) -> void:
 	if sample.tick != _sample_tick:
 		_sample_tick = sample.tick
 		_sample_frame = Engine.get_physics_frames()
-	_presenter.accept(sample)
+	_presenter.accept(sample, ruling, grace)
 
 func _sample_input(delta: float) -> Array:
 	return controls.sample(player, delta, _aim_direction())

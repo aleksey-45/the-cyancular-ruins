@@ -149,17 +149,18 @@ func _result_panel(tree: SceneTree) -> void:
 	var names := {1: "A", 2: "B"}
 	world.rules.phase = MatchRules.Phase.COUNTDOWN
 	world.rules.round_timer = 3.0
-	var sample := world.capture()
-	expect(score.advance(sample, names, [], {}, 0.0).title == "3" and score.advance(sample, names, [], {}, 1.1).title == "2",
+	var ruling := MatchRuling.new(world.capture())
+	expect(score.advance(ruling, names, [], {}, 0.0).title == "3" and score.advance(ruling, names, [], {}, 1.1).title == "2",
 			"the countdown advances between snapshots")
-	expect(score.advance(world.capture(), names, [], {}, 0.0).title == "2", "a later snapshot cannot restart an active countdown")
-	sample = world.capture()
-	sample.rules[MatchRules.State.PHASE] = MatchRules.Phase.MATCH_OVER
-	hud.display(score.advance(sample, names, [], {}, 0.0))
+	expect(score.advance(MatchRuling.new(world.capture()), names, [], {}, 0.0).title == "2",
+			"a later snapshot cannot restart an active countdown")
+	world.rules.phase = MatchRules.Phase.MATCH_OVER
+	ruling = MatchRuling.new(world.capture())
+	hud.display(score.advance(ruling, names, [], {}, 0.0))
 	expect(hud._result.visible and not hud._broadcast.visible and hud._result_subtitle.visible
 			and hud._result_subtitle.text == "平局", "only the result panel shows the final outcome")
 	var section := hud._sections.get_child(0)
-	hud.display(score.advance(sample, names, [], {}, 0.0))
+	hud.display(score.advance(ruling, names, [], {}, 0.0))
 	expect(hud._sections.get_child(0) == section, "equal result content reuses the displayed controls across draw frames")
 	var returns: Array = []
 	hud.return_requested.connect(func() -> void: returns.append(true))

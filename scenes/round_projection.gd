@@ -2,7 +2,6 @@ class_name RoundProjection
 extends RefCounted
 
 const Phase := MatchRules.Phase
-const RuleState := MatchRules.State
 const STAT_TITLES := {"kills": "击杀", "deaths": "阵亡", "assists": "助攻",
 		"dealt": "造成", "taken": "承受", "acs": "ACS"}
 const COLUMNS := {
@@ -13,10 +12,8 @@ const COLUMNS := {
 
 var _spec: WorldSpec
 var _role: int
-var _timer_sample: Dictionary
-var _grace_sample: Dictionary
+var _timer_sample: MatchRuling
 var _age := 0.0
-var _grace_age := 0.0
 var _title := ""
 var _punch := 0.0
 var _countdown := 0.0
@@ -29,14 +26,12 @@ static func _empty_round() -> Dictionary:
 	return {"score": "", "board": [], "banner": ["", ""], "countdown": -1.0, "remaining": -1.0,
 		"grace": -1.0, "timer": "", "title": "", "subtitle": "", "sections": []}
 
-func advance(state: Dictionary, names: Dictionary, actors: Array[MatchFrame.Pose],
+func advance(ruling: MatchRuling, names: Dictionary, actors: Array[MatchFrame.Pose],
 		grace: Dictionary, delta: float) -> Dictionary:
-	var changed := not is_same(state, _timer_sample)
+	var changed := ruling != _timer_sample
 	_age = 0.0 if changed else _age + delta
-	_grace_age = _grace_age + delta if is_same(grace, _grace_sample) else 0.0
-	_timer_sample = state
-	_grace_sample = grace
-	var round := _project(state, names, actors, grace)
+	_timer_sample = ruling
+	var round := _project(ruling, names, actors, grace)
 	_countdown = maxf(0.0, _countdown - delta)
 	if changed:
 		_countdown = minf(_countdown, round.countdown) if _countdown > 0.0 else round.countdown
@@ -45,19 +40,19 @@ func advance(state: Dictionary, names: Dictionary, actors: Array[MatchFrame.Pose
 	_title = title
 	var timer: String = round.timer
 	if round.remaining >= 0.0:
-		var seconds := int(maxf(0.0, round.remaining - _age))
+		var seconds := ceili(maxf(0.0, round.remaining - _age))
 		timer = "剩余时间  %d:%02d" % [seconds / 60, seconds % 60]
 	var grace_text := ""
 	if round.grace >= 0.0:
-		grace_text = "对手掉线中,等待重连… 剩余 %ds" % ceili(maxf(0.0, round.grace - _grace_age))
+		grace_text = "对手掉线中,等待重连… 剩余 %ds" % ceili(maxf(0.0, round.grace - _age))
 	return {"round": round, "timer": timer, "grace": grace_text, "title": title, "punch": _punch}
 
-func _project(state: Dictionary, names: Dictionary, actors: Array[MatchFrame.Pose], grace: Dictionary) -> Dictionary:
-	var data := round_view(_spec, state)
+func _project(ruling: MatchRuling, names: Dictionary, actors: Array[MatchFrame.Pose], grace: Dictionary) -> Dictionary:
+	var data := ruling.facts
 	var mode := _spec.mode
 	var round := _empty_round()
-	var stage: int = data["state"]
-	var side := int(_spec.teams.get(_role, 0)) if mode == WorldSpec.TEAM else _role
+	var stage: int = data.phase
+	var side: int = _spec.teams[_role] if mode == WorldSpec.TEAM else _role
 	var wins: Dictionary = data["rounds_won"]
 	var series := "局胜 %d - %d" % [wins.get(1, 0), wins.get(2, 0)]
 	if mode == WorldSpec.ROYALE:
@@ -74,31 +69,29 @@ func _project(state: Dictionary, names: Dictionary, actors: Array[MatchFrame.Pos
 			round.banner.assign([round.timer, ""])
 		Phase.COUNTDOWN:
 			round.timer = "准备…"
-			round.countdown = data["timer"]
+			round.countdown = ruling.round_timer
 			var subtitle := "对战开始" if data["round"] == 1 else "第 %d 局" % data["round"]
 			round.banner.assign(["", "大乱斗开始" if mode == WorldSpec.ROYALE else subtitle])
 		Phase.PLAYING:
-			round.banner.assign(["", ""])
 			if mode == WorldSpec.ROYALE:
-				round.remaining = data["timer"]
+				round.remaining = ruling.match_time
 		Phase.ROUND_OVER:
 			if mode != WorldSpec.ROYALE:
-				var winner: int = data["winner"]
+				var winner: int = data.round_winner
 				var subtitle := series
 				if mode == WorldSpec.TEAM:
 					subtitle = "%s 先到 %d 杀" % ["A 队" if winner == 1 else "B 队",
 							TeamRules.kills_to_win(TeamRules.total_players(_spec.team_counts))]
 				round.banner.assign(["本局胜利!" if winner == side else "本局落败", subtitle])
 		Phase.MATCH_OVER:
-			_finish(round, data, names, _spec.teams, side, mode, series)
+			_finish(round, data, names, side, series)
 	return round
 
-static func _finish(round: Dictionary, data: Dictionary, names: Dictionary, teams: Dictionary,
-		side: int, mode: String, series: String) -> void:
+func _finish(round: Dictionary, data: Dictionary, names: Dictionary, side: int, series: String) -> void:
+	var mode := _spec.mode
 	var winner: int = data["match_winner"]
 	var won := winner == side
 	var stats: Dictionary = data["stats"]
-	var mvp: int = data["mvp"]
 	if mode == WorldSpec.ROYALE:
 		round.timer = "对局结束"
 		round.title = "游戏结束"
@@ -107,9 +100,10 @@ static func _finish(round: Dictionary, data: Dictionary, names: Dictionary, team
 		return
 	round.title = "平局" if winner == 0 else ("胜利！" if won else "失败")
 	round.subtitle = series
+	var mvp := mvp_for(_spec, data)
 	if mode == WorldSpec.TEAM:
 		for team in [1, 2]:
-			var roles := stats.keys().filter(func(role: int) -> bool: return teams.get(role, 0) == team)
+			var roles := stats.keys().filter(func(role: int) -> bool: return _spec.teams[role] == team)
 			round.sections.append(_section("A 队" if team == 1 else "B 队",
 					UiDesign.C_TEAM_A if team == 1 else UiDesign.C_TEAM_B, mode, roles, stats, names, mvp))
 	else:
@@ -152,49 +146,32 @@ static func _board(data: Dictionary, names: Dictionary, actors: Array[MatchFrame
 	var rows: Array[Array] = []
 	for i in roles.size():
 		var role: int = roles[i]
+		var stats: Dictionary = data.stats[role]
 		var mine := role == own
 		var tag := "存活"
 		var color := UiDesign.C_ACCENT if mine else UiDesign.C_TEXT
-		if data["left"].has(role):
+		if stats.left:
 			tag = "离开"
 			color = UiDesign.C_DANGER
 		elif grace.has(role):
 			tag = "掉线 %ds" % ceili(grace[role])
 			color = UiDesign.C_GRACE
-		elif data.state == Phase.PLAYING and actors.any(func(pose: MatchFrame.Pose) -> bool:
+		elif data.phase == Phase.PLAYING and actors.any(func(pose: MatchFrame.Pose) -> bool:
 				return pose.id == role and pose.downed):
 			tag = "复活中"
 			color = UiDesign.C_ACCENT if mine else UiDesign.C_TEXT_DIM
 		rows.append(["%d. %s  击杀 %d  阵亡 %d  %s" % [
-				i + 1, UiDesign.fit_name(names[role], 14), scores.get(role, 0), data["stats"][role]["deaths"], tag], color])
+				i + 1, UiDesign.fit_name(names[role], 14), scores.get(role, 0), stats.deaths, tag], color])
 	return rows
 
-static func round_view(config: WorldSpec, state: Dictionary) -> Dictionary:
-	var rules_row: Array = state["rules"]
-	var phase: int = rules_row[RuleState.PHASE]
-	var winner: int = rules_row[RuleState.WINNER]
-	var stats := {}
-	var left := []
-	for role: int in state["stats"]:
-		var s: Dictionary = state["stats"][role]
-		stats[role] = {"deaths": s["deaths"]}
-		if phase == Phase.MATCH_OVER:
-			stats[role].merge({"kills": s["kills"], "assists": s["assists"], "dealt": s["dealt"],
-				"taken": s["taken"], "acs": ScoreRules.acs(s)})
-		if s["left"]:
-			left.append(role)
-	var candidates: Array = []
-	if phase == Phase.MATCH_OVER:
-		candidates = stats.keys()
-		if config.mode == WorldSpec.TEAM:
-			candidates = [] if winner == 0 else candidates.filter(func(role: int) -> bool: return config.teams[role] == winner)
-		candidates.sort_custom(func(a: int, b: int) -> bool: return _mvp_better(stats, a, b))
-	var timed := config.mode == WorldSpec.ROYALE and phase == Phase.PLAYING
-	var timer: float = ceilf(rules_row[RuleState.MATCH_TIME]) if timed else rules_row[RuleState.TIMER]
-	return {"state": phase, "round": rules_row[RuleState.NUMBER], "scores": rules_row[RuleState.SCORES],
-		"rounds_won": rules_row[RuleState.WINS], "timer": timer, "winner": rules_row[RuleState.ROUND_WINNER],
-		"match_winner": winner, "mvp": candidates[0] if not candidates.is_empty() else 0,
-		"stats": stats, "left": left}
+static func mvp_for(config: WorldSpec, facts: Dictionary) -> int:
+	var winner: int = facts.match_winner
+	var stats: Dictionary = facts.stats
+	var candidates := stats.keys()
+	if config.mode == WorldSpec.TEAM:
+		candidates = [] if winner == 0 else candidates.filter(func(role: int) -> bool: return config.teams[role] == winner)
+	candidates.sort_custom(func(a: int, b: int) -> bool: return _mvp_better(stats, a, b))
+	return candidates[0] if not candidates.is_empty() else 0
 
 static func _mvp_better(stats: Dictionary, a: int, b: int) -> bool:
 	for key in ["acs", "kills"]:

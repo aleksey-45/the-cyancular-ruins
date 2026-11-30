@@ -70,9 +70,10 @@ func sample(now: float, ahead: float) -> void:
 	_ahead = clampf(ahead, 0.0, ActorStep.DT)
 	_shown = true
 
-func rebase(kind: String, id: int, shown: Vector2) -> void:
+func rebase(kind: String, id: int, shown: Vector2, generation: int) -> void:
 	var motion: Motion = _groups[kind][id]
-	motion.offset = ToroidalGrid.toroidal_delta_px(motion.pos + motion.velocity * _ahead, shown, _size)
+	motion.offset = ToroidalGrid.toroidal_delta_px(motion.pos + motion.velocity * _ahead, shown, _size) \
+			if motion.generation == generation else Vector2.ZERO
 	motion.corrected_at = _now
 
 func position(kind: String, id: int) -> Vector2:

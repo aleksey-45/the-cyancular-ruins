@@ -6,12 +6,13 @@ const MAX_REPLAY := InputBuffer.FUTURE_TICKS
 const REMOTE_MOVEMENT := ActorInput.BIT_UP | ActorInput.BIT_DOWN
 const Actor := preload("res://core/sim/player_state_schema.gd")
 
-signal sampled(state: Dictionary)
+signal sampled(state: Dictionary, ruling: MatchRuling, grace: Dictionary)
 
 var world: MatchWorld
 var role: int
 var current: Dictionary
 var latest_authority: Dictionary = {}
+var ruling: MatchRuling
 var last_input_target := 0
 var replay_ticks := 0
 var _pending: Dictionary[int, Dictionary] = {}
@@ -66,10 +67,10 @@ func reconcile(ping_ms: int) -> void:
 	var started := PerformanceStats.begin()
 	var old_end := world.tick
 	var old_local: Array = current["players"][role]
-	var auth: Array = anchor["checkpoint"]["players"][role]
-	var life_changed: bool = auth[Actor.LIFE] != latest_authority["checkpoint"]["players"][role][Actor.LIFE]
+	var life: int = ruling.facts.lives[role].x
 	if _adopt(anchor, ping_ms):
 		var start := world.tick
+		var life_changed: bool = life != ruling.facts.lives[role].x
 		if not life_changed:
 			_advance_prediction(old_end, false)
 		replay_ticks = world.tick - start
@@ -77,11 +78,12 @@ func reconcile(ping_ms: int) -> void:
 		PerformanceStats.end(PerformanceStats.REPLAY, started)
 		var new_local: Array = current["players"][role]
 		if old_local[Actor.POS] != new_local[Actor.POS] and old_end == world.tick and PerformanceStats.is_enabled():
+			var auth: Array = anchor.checkpoint.players[role]
 			var distance := ToroidalGrid.toroidal_delta_px(old_local[Actor.POS], new_local[Actor.POS], world.terrain.map_size).length()
 			var reason := "respawn" if life_changed else ("rewind" if auth[Actor.REWIND] or old_local[Actor.REWIND] else "state")
 			PerformanceStats.record_correction(role, start, world.tick, reason, distance)
 	PerformanceStats.end(PerformanceStats.CLIENT_AUTHORITY, started)
-	sampled.emit(current)
+	sampled.emit(current, ruling, latest_authority.grace)
 
 func _take_anchor() -> Dictionary:
 	var adopted: int = latest_authority["checkpoint"]["tick"]
@@ -125,13 +127,14 @@ func _adopt(anchor: Dictionary, ping_ms: int, initial := false) -> bool:
 			break
 		cells.merge(_terrain_patches[version], true)
 		_terrain_patches.erase(version)
-	var rules: Array = state["rules"]
+	var adopted := MatchRuling.new(state)
+	# 同帧比较通过时，预测尾部仍需处于已确认的回合和阶段。
 	var keep: bool = not reset and cells.is_empty() and world.terrain.version == _confirmed_terrain \
-			and rules[MatchRules.State.PHASE] == world.rules.phase \
-			and rules[MatchRules.State.NUMBER] == world.rules.round_number \
-			and state["players"].size() == world.players.size() \
-			and _matches(anchor)
+			and adopted.facts.phase == world.rules.phase \
+			and adopted.facts.round == world.rules.round_number \
+			and _matches(state, adopted)
 	latest_authority = anchor
+	ruling = adopted
 	if keep:
 		_prediction.acknowledge(action_ack, held)
 		for tick: int in _predicted.keys():
@@ -149,13 +152,10 @@ func _adopt(anchor: Dictionary, ping_ms: int, initial := false) -> bool:
 	current = world.sample(role)
 	return true
 
-func _matches(anchor: Dictionary) -> bool:
-	var state: Dictionary = anchor.checkpoint
+func _matches(state: Dictionary, adopted: MatchRuling) -> bool:
 	var sample: Dictionary = _predicted.get(state.tick, {})
-	if sample.is_empty(): return false
-	return sample.players[role] == state.players[role] \
-			and sample.rules[MatchRules.State.SCORES] == state.rules[MatchRules.State.SCORES] \
-			and sample.rules[MatchRules.State.WINS] == state.rules[MatchRules.State.WINS]
+	return not sample.is_empty() and sample.players[role] == state.players[role] \
+			and MatchRuling.new(sample).facts == adopted.facts
 
 static func _remote_input(anchor: Dictionary, id: int, tick: int) -> Array:
 	var meta: Array = anchor.inputs[id]
@@ -193,4 +193,4 @@ func _advance_prediction(end: int, publish: bool) -> void:
 		world.advance(inputs)
 		current = world.sample(role)
 		_predicted[world.tick] = current
-		if publish: sampled.emit(current)
+		if publish: sampled.emit(current, ruling, latest_authority.grace)

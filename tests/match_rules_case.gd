@@ -73,11 +73,11 @@ func _mvp() -> void:
 		world.rules.stats[id]["kills"] = 50 if id == 1 else (20 if id == 3 else 1)
 	world.rules.phase = MatchRules.Phase.MATCH_OVER
 	world.rules.winner = 2
-	expect(arena_round(world)["mvp"] == 3, "the team MVP comes from the winning team")
+	expect(RoundProjection.mvp_for(world.spec, ruling_facts(world)) == 3, "the team MVP comes from the winning team")
 	world.rules.stats[4]["kills"] = 20
-	expect(arena_round(world)["mvp"] == 3, "an exact statistical tie is decided by role order")
+	expect(RoundProjection.mvp_for(world.spec, ruling_facts(world)) == 3, "an exact statistical tie is decided by role order")
 	world.rules.winner = 0
-	expect(arena_round(world)["mvp"] == 0, "a drawn team match has no MVP")
+	expect(RoundProjection.mvp_for(world.spec, ruling_facts(world)) == 0, "a drawn team match has no MVP")
 	host.world.close()
 
 func _duel_spawns() -> void:
@@ -156,13 +156,13 @@ func _team_setup() -> void:
 			"the next round reapplies the initial score bonus")
 	world.rules.phase = MatchRules.Phase.PLAYING
 	_win_team_round(host)
-	var result := arena_round(world)
-	expect(result["state"] == MatchRules.Phase.MATCH_OVER and result["match_winner"] == 1,
+	var result := ruling_facts(world)
+	expect(result.phase == MatchRules.Phase.MATCH_OVER and result.match_winner == 1,
 			"the second round win seals the match result")
 	var final_tick := world.tick
 	host.enqueue(MatchWorld.Command.LEAVE, 3)
 	host.fixed_step()
-	expect(world.tick == final_tick and arena_round(world) == result, "terminal matches keep their committed result")
+	expect(world.tick == final_tick and ruling_facts(world) == result, "terminal matches keep their committed result")
 	var epoch := host.remote[1].epoch
 	host.accept_input(1, [[], [[1, epoch, final_tick + 1, ActorInput.BIT_DROP, 0, 0, Vector2.RIGHT]]], 0)
 	expect(host.remote[1].actions.is_empty(), "the final result stops accepting input")

@@ -152,7 +152,8 @@ func _wait_for_terrain(patch_first: bool) -> void:
 
 func _reconciliation_check() -> void:
 	var cases := {"position": true, "velocity": true, "health": true, "phase": true, "score": true,
-		"wins": true, "local_input": false, "remote_input": false, "remote_state": false, "stats": false}
+		"wins": true, "down": true, "life": true, "deaths": true, "left": true,
+		"local_input": false, "remote_input": false, "remote_state": false, "damage": false, "timer": false}
 	for change: String in cases:
 		var host := _beta()
 		var client := PredictedMatch.new(_baseline(host), 0)
@@ -170,13 +171,18 @@ func _reconciliation_check() -> void:
 				checkpoint.rules[MatchRules.State.TIMER] = 3.0
 			"score":
 				checkpoint.rules[MatchRules.State.SCORES][2] = 1
-				checkpoint.stats[1].deaths = 1
+				checkpoint.stats[2].dealt = 7
 			"wins": checkpoint.rules[MatchRules.State.WINS][2] = 1
+			"down": checkpoint.players[2][Actor.DOWNED] = true
+			"life": checkpoint.players[2][Actor.LIFE] += 1
+			"deaths": checkpoint.stats[2].deaths = 1
+			"left": checkpoint.stats[2].left = true
 			"remote_state":
 				checkpoint.players[2][Actor.POS] += Vector2(50, 0)
 				checkpoint.players[2][Actor.VEL] += Vector2(60, 0)
 				checkpoint.players[2][Actor.HP] -= 1
-			"stats": checkpoint.stats[2].deaths = 1
+			"damage": checkpoint.stats[2].dealt = 7
+			"timer": checkpoint.rules[MatchRules.State.MATCH_TIME] -= 0.25
 			"local_input", "remote_input":
 				var meta: Array = packet.inputs[1 if change == "local_input" else 2]
 				meta[2 + InputBuffer.SEQ] = 1
@@ -198,7 +204,7 @@ func _reconciliation_check() -> void:
 			expect(client.current.players[1][Actor.HP] == actor[Actor.HP],
 					"the corrected sample carries the authoritative health")
 		if change == "score":
-			expect(client.current.rules[MatchRules.State.SCORES][2] == 1 and client.current.stats[1].deaths == 1,
+			expect(client.current.rules[MatchRules.State.SCORES][2] == 1 and client.current.stats[2].dealt == 7,
 					"a score correction applies the whole checkpoint")
 		client.world.close()
 		host.world.close()
@@ -251,7 +257,7 @@ func _sample_bow_and_death() -> void:
 	var client := PredictedMatch.new(_baseline(host), 0)
 	var presenter := MatchPresenter.new(world.spec, world.terrain, 1, world.time_account(1))
 	presenter.names = {1: "A", 2: "B"}
-	presenter.accept(client.current)
+	presenter.accept(client.current, client.ruling)
 	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
 	var shown := presenter.frame
 	expect(shown.actors[1].bow_draw >= 0.0 and shown.projectiles.is_empty(), "the remote bow starts with its arrow drawn")
@@ -270,45 +276,36 @@ func _sample_bow_and_death() -> void:
 	var pose_time := shown.actors[0].sampled_at
 	var skipped := client.current.duplicate(true)
 	skipped.players[1][Actor.POS] += Vector2(16, 0)
-	presenter.accept(skipped)
+	presenter.accept(skipped, client.ruling)
 	actor.force_down()
 	host.fixed_step()
 	var down := world.sample(1)
 	world.combat.ground.spawn(WeaponType.PISTOL, 2, bow.position, Vector2.ZERO, 2)
-	presenter.accept(world.sample(1))
+	presenter.accept(world.sample(1), client.ruling)
 	var held := presenter.advance(ActorStep.DT, ActorStep.DT, 0.01, 0)
 	expect(not shown.downed and not shown.actors[0].downed and shown.health == hp and shown.inventory == inventory
 			and shown.focus.is_equal_approx(frozen_at) and shown.actors[0].sampled_at == pose_time,
 			"an unconfirmed down holds the last drawn position, pose time and loadout")
 	var held_status: bool = held.hud.score.round.board.any(func(line: Array) -> bool:
-		return line[0].get_slice(". ", 1).begins_with("A ") and "阵亡 1" in line[0] and line[0].ends_with("存活"))
+		return line[0].get_slice(". ", 1).begins_with("A ") and "阵亡 0" in line[0] and line[0].ends_with("存活"))
 	expect(shown.pickups.size() == count + 2 and held_status,
-			"drops and statistics follow the world while the player's visible status is held")
+			"drops follow the world while the unconfirmed death count and pose stay unchanged")
 	var alive := client.current.duplicate(true)
 	alive.tick = down.tick
 	alive.players[1][Actor.POS] = frozen_at + Vector2(8, 0)
 	alive.players[2][Actor.DOWNED] = true
 	alive.players[2][Actor.HP] = 0
 	alive.players[2][Actor.LAST_ATTACKER] = 1
-	presenter.accept(alive)
+	presenter.accept(alive, client.ruling)
 	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
 	expect(shown.health == hp and not shown.downed and not shown.actors[1].downed and shown.pickups.size() == count
 			and presenter.feedback.streak == 0 and shown.focus.is_equal_approx(frozen_at),
 			"a false down releases the player from the frozen point without a death cue")
 	presenter.advance(0.025, 0.025, 0.0, 0.0)
 	expect(shown.focus.is_equal_approx(frozen_at + Vector2(4, 0)), "releasing a false down uses the 50 ms position residual")
-	var spawned := alive.duplicate(true)
-	spawned.players[2][Actor.LIFE] += 1
-	spawned.players[2][Actor.DOWNED] = false
-	spawned.players[2][Actor.POS] = frozen_at + Vector2(300, 0)
-	presenter.accept(spawned)
-	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
-	expect(shown.actors[1].anchor.is_equal_approx(spawned.players[2][Actor.POS]) and presenter.feedback.streak == 0,
-			"the next life leaves the freeze immediately when all down snapshots were skipped")
-	presenter.confirm_down(1, actor.life)
-	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
-	expect(not shown.downed, "confirmation alone leaves the latest living pose visible")
 	client.receive_state(host.packet({}))
+	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
+	expect(not shown.downed, "a queued snapshot alone leaves the latest living pose visible")
 	client.reconcile(0)
 	var hit := presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
 	expect(shown.downed and shown.actors[0].downed and shown.health == 0 and shown.pickups.size() == count + 2,
@@ -318,10 +315,19 @@ func _sample_bow_and_death() -> void:
 	presenter.advance(0.004, 0.004, 0.004, 0)
 	expect(presenter.sounds.is_empty() and presenter.post.hit < 1.0,
 			"a second high-refresh draw advances the original hit once")
-	presenter.accept(alive)
+	var remote_at := shown.actors[1].anchor
+	var spawned := client.current.duplicate(true)
+	spawned.players[2][Actor.LIFE] += 1
+	spawned.players[2][Actor.POS] += Vector2(128, 0)
+	presenter.accept(spawned, client.ruling)
 	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
-	expect(not shown.downed and shown.health == hp,
-			"the last drawn down does not override a corrected living state of the same life")
+	expect(shown.actors[1].anchor.is_equal_approx(remote_at), "an unconfirmed new life holds the last drawn pose")
+	var confirmed := spawned.duplicate(true)
+	confirmed.players[2][Actor.POS] += Vector2(128, 0)
+	presenter.accept(confirmed, MatchRuling.new(confirmed))
+	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
+	expect(ToroidalGrid.toroidal_delta_px(confirmed.players[2][Actor.POS], shown.actors[1].anchor,
+			world.terrain.map_size).is_zero_approx(), "confirmation shows the new life at its corrected position")
 	world.close()
 	client.world.close()
 
@@ -341,7 +347,7 @@ func _remote_hit() -> void:
 	var client := PredictedMatch.new(_baseline(host), 0)
 	var presenter := MatchPresenter.new(client.world.spec, client.world.terrain, 1, null)
 	client.sampled.connect(presenter.accept)
-	presenter.accept(client.current)
+	presenter.accept(client.current, client.ruling)
 	var before := presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
 	host.fixed_step({2: [0.0, ActorInput.BIT_ATTACK, ActorInput.BIT_ATTACK, 0, 0, Vector2.RIGHT]})
 	client.receive_state(host.packet({}))
@@ -360,7 +366,7 @@ func _kill_reward() -> void:
 	var presenter := MatchPresenter.new(world.spec, world.terrain, 1, world.time_account(1))
 	presenter.names = {1: "A", 2: "B"}
 	client.sampled.connect(presenter.accept)
-	presenter.accept(client.current)
+	presenter.accept(client.current, client.ruling)
 	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
 	var initial := presenter.frame.clock.balance
 	for sim: MatchWorld in [host.world, world]:
@@ -375,15 +381,17 @@ func _kill_reward() -> void:
 	expect(balance > initial - 1.0 + world.personal_time.rules.damage_gain
 			and presenter.frame.clock.balance == balance and presenter.feedback.streak == 0,
 			"the watch already includes the simulated kill reward while the down is held")
-	presenter.confirm_down(2, host.world.players[2].life)
-	var released := presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
-	expect(presenter.frame.actors[1].downed and presenter.feedback.streak == 1
-			and held.hud.score.round.board[1][0].ends_with("存活")
-			and released.hud.score.round.board[1][0].ends_with("复活中"),
-			"each draw frame keeps the board status selected for that frame's pose")
+	var before := client.current
 	client.receive_state(host.packet({}))
 	client.reconcile(0)
-	presenter.confirm_down(2, host.world.players[2].life)
+	var released := presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
+	expect(is_same(client.current, before) and presenter.frame.actors[1].downed and presenter.feedback.streak == 1
+			and held.hud.score.round.board[1][0].ends_with("阵亡 0  存活")
+			and released.hud.score.round.board[1][0].ends_with("阵亡 1  复活中"),
+			"confirmation updates the pose, standings and announcement together without replaying a matching prediction")
+	host.fixed_step()
+	client.receive_state(host.packet({}))
+	client.reconcile(0)
 	presenter.advance(ActorStep.DT, ActorStep.DT, 0, 0)
 	expect(presenter.frame.clock.balance == balance and presenter.feedback.streak == 1 and presenter.sounds.is_empty(),
 			"repeated down snapshots keep the balance and play the announcement once")
@@ -439,7 +447,8 @@ func _presentation_history() -> void:
 		if tick == 3: world.players[1].spawn_at(Vector2i(5, 4))
 		bullet.position.x += 10.0
 		world.tick = tick
-		presenter.accept(world.sample(1))
+		var sample := world.sample(1)
+		presenter.accept(sample, MatchRuling.new(sample))
 		var frame := presenter.advance(ActorStep.DT, ActorStep.DT, 0.0, 0.0)
 		if tick == 2:
 			shown = frame
@@ -448,11 +457,12 @@ func _presentation_history() -> void:
 	expect(presenter.world._paths[id].size() == 3 and shown.world.lines[0][0].size() == 2,
 			"a confirmed local respawn preserves the remote trajectory and the earlier recorded polyline")
 	Settings.pvp_show_trajectories = trajectories
+	var ruling := MatchRuling.new(world.sample(1))
 	var present_shot := func(serial: int, weapon: int) -> void:
 		var step := world.sample(1)
 		step.players[1][Actor.SHOT_SERIAL] = serial
 		step.players[1][Actor.SHOT_TYPE] = weapon
-		presenter.accept(step)
+		presenter.accept(step, ruling)
 	present_shot.call(1, WeaponType.PISTOL)
 	present_shot.call(2, WeaponType.RIFLE)
 	presenter.advance(ActorStep.DT, ActorStep.DT, 0.0, 0.0)
@@ -562,9 +572,20 @@ func _live_after_down(tree: SceneTree) -> void:
 	client.set_process(false)
 	client.set_physics_process(false)
 	client._process(ActorStep.DT)
+	client.player.force_down()
+	client.session.predict(Neutral)
 	host.world.players[1].force_down()
+	var terrain := host.world.terrain
+	var before := terrain.version
+	terrain.apply_at(before, {_wall(host.world.spec.map): 0})
 	host.fixed_step()
-	NetSession._on_state(host.packet({}))
+	var packet := host.packet({})
+	NetSession._on_state(packet)
+	client._physics_process(ActorStep.DT)
+	client._process(ActorStep.DT)
+	expect(not client._presenter.frame.downed and client.session.ruling.facts.stats[1].deaths == 0,
+			"a STATE awaiting terrain changes neither the confirmed pose nor the death count")
+	NetSession._on_event(1, NetEvent.Kind.TERRAIN, {"version": terrain.version, "cells": terrain.changes_since(before)})
 	client._physics_process(ActorStep.DT)
 	client._process(ActorStep.DT)
 	var tick := client.world.tick

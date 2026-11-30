@@ -92,8 +92,8 @@ func arena(mode: String, roles: Array, teams: Dictionary, options: Dictionary,
 	var spec := WorldSpec.arena(CyrmMap.load_file(path), mode, roles, teams, options, 1729)
 	return MatchHost.new(spec)
 
-func arena_round(world: MatchWorld) -> Dictionary:
-	return RoundProjection.round_view(world.spec, world.capture())
+func ruling_facts(world: MatchWorld) -> Dictionary:
+	return MatchRuling.new(world.capture()).facts
 
 func players_on_map_points(authority: MatchWorld, roles: Array, points: Array) -> bool:
 	var used := {}

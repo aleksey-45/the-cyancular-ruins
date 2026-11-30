@@ -639,11 +639,11 @@ func _ready_flow(tree: SceneTree, beta: bool) -> void:
 	await tree.physics_frame
 	expect(session._match_info["names"][2] == "B" and session._match_info["hues"][2] == 0.5,
 			"rejoining after a participant leaves retains the original match roster")
-	var result := arena_round(session.world)
+	var result := ruling_facts(session.world)
 	tick = session.world.tick
 	await tree.physics_frame
 	expect(rules.phase == MatchRules.Phase.MATCH_OVER and session.world.tick == tick
-			and arena_round(session.world) == result, "the room keeps the final result at the last simulated tick")
+			and ruling_facts(session.world) == result, "the room keeps the final result at the last simulated tick")
 	var old_match: WeakRef = weakref(session.world)
 	var body: WeakRef = weakref(session.world.players[1])
 	var space: WeakRef = weakref(session.world.terrain.physics.world)
